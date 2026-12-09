@@ -4,10 +4,10 @@ Daily log of architectural audits, design decisions, trade-offs, implementation 
 
 ---
 
-## Session 1 — 2026-12-09 (Initial Read-Only Audit & Programme Setup)
+## Session 0 — 2026-12-09 / 2026-12-10 (Initial Audit & 21-Day Plan Revision)
 
 ### Participants / Roles
-- **Project Manager & Code Reviewer:** Repository audit, gap analysis, roadmap prioritization.
+- **Project Manager & Code Reviewer:** Repository audit, gap analysis, and 21-day (~42-hour) execution plan alignment.
 - **Database / Security / QA / Documentation Audit:** Inspected all migrations, routes, workers, and config.
 
 ### Repository Inventory Inspected
@@ -21,32 +21,26 @@ Daily log of architectural audits, design decisions, trade-offs, implementation 
 - `backend/migrations/001_create_payments_table.sql`, `backend/migrations/002_create_refunds_table.sql`
 - Untracked file noted: `backend/rate limiter.code-workspace` (personal workspace file, left untouched)
 
-### Architectural Strengths & Decisions Already in Codebase (Interview Notes)
+### Architectural Strengths & Decisions Already in Codebase
 1. **Consistent Global Lock Ordering (`journey_seats` → `bookings` → `payments`):**
-   - `/reserve`, `/pay`, `/cancel`, and `expirationWorker` all lock `journey_seats` first and `bookings` second (and `/cancel` locks `payments` third).
-   - **Why this matters:** Prevents circular wait deadlocks when concurrent transactions touch the same booking and seat.
-   - **Critical future invariant:** When multi-seat booking is added later, `journey_seats` rows MUST be locked in sorted `id ASC` order.
+   - `/reserve`, `/pay`, `/cancel`, and `expirationWorker` all lock `journey_seats` first and `bookings` second (and `/cancel` locks `payments` third), preventing circular-wait deadlocks.
 2. **Idempotency via Advisory Locks + Partial Unique Constraints:**
-   - Endpoints serialize concurrent retries sharing an `idempotencyKey` with `pg_advisory_xact_lock(hashtextextended($1, <seed>))` using distinct namespace seeds (`0` = reserve, `1` = pay, `2` = cancel/refund) AND back it up with `UNIQUE` constraints (`23505` fallback) and partial unique indexes (`idx_payments_one_succeeded_per_booking`, `idx_refunds_one_active_per_payment`).
-   - **Trade-off:** Advisory locks serialize only requests with the *same* key without holding table-wide locks, while partial unique indexes enforce at-most-one succeeded payment / active refund even under bugs or manual queries.
+   - Endpoints serialize concurrent retries sharing an `idempotencyKey` via `pg_advisory_xact_lock(hashtextextended($1, <seed>))` (`0` = reserve, `1` = pay, `2` = cancel/refund) backed by `UNIQUE` constraints and partial unique indexes (`idx_payments_one_succeeded_per_booking`, `idx_refunds_one_active_per_payment`).
 3. **Non-Blocking Background Expiration (`FOR UPDATE SKIP LOCKED`):**
-   - `expirationWorker.js` sweeps expired `PENDING` holds using `FOR UPDATE SKIP LOCKED`, so background sweeps never block or deadlock live checkout transactions, and `/reserve` + `/pay` + `/cancel` also lazily check `expires_at <= NOW()` inline.
+   - `expirationWorker.js` sweeps expired `PENDING` holds using `FOR UPDATE SKIP LOCKED` so background sweeps do not block live checkout transactions, paired with lazy inline expiry checks in `/reserve`, `/pay`, and `/cancel`.
 4. **Server-Side Fare Authority:**
-   - `payments.js` intentionally ignores client-supplied amounts and uses `DEMO_FIXED_FARE` (`500.00 INR`) until a real fare service is built.
+   - `payments.js` ignores client-supplied amounts and uses `DEMO_FIXED_FARE` (`500.00 INR`) until dynamic fare calculation is added in Week 2.
 
-### Gaps & Bugs Identified
-- **Database:** Missing baseline migrations for `users`, `trains`, `journeys`, `journey_seats`, and `bookings`; no migration runner.
-- **Security:** No authentication; `userId` is trusted from `req.body`; `cors` installed but unused in `app.js`; no rate limiting or `helmet`.
-- **Validation Bug:** `trains.js` accepts invalid calendar dates like `2026-02-30` and fails with `500` from PostgreSQL instead of `400`.
-- **Testing:** `npm test` exits `1` (`no test specified`); zero automated tests exist.
-- **Product Scope:** No read endpoints (`GET /api/bookings`, PNR lookup), no multi-seat/passenger support, no dynamic fare/class/RAC/waitlist, no frontend.
+### Plan Revision (2026-12-10)
+- Updated programme from open-ended multi-week schedule to an **exact 21-day (3-week), ~2 hours/day (~42 hours total)** execution plan:
+  - **Week 1 (Days 1–7):** Foundation and Reliability (reproducible DB, migrations, schema review, automated testing, transaction/locking/concurrency tests, critical bug fixes).
+  - **Week 2 (Days 8–14):** Backend Features and Security (JWT auth, validation/error handling, train search & availability, strengthened payment/refund flows, API integration tests, security & DB performance review).
+  - **Week 3 (Days 15–21):** Integration and Production Readiness (remaining backend features, optional frontend if feasible, API docs, structured logging, E2E tests, architecture diagrams, README, final code review, deployment prep, and final report).
+- Added mandatory daily learning report requirement (`daily-reports/Day-XX.md` with 14 structured sections) and strict Day 21 stop condition.
+- No implementation started yet per instruction ("Do not begin the next implementation session until the revised roadmap is saved").
 
 ### Checks Executed
-- `git status` & `git log -n 10 --oneline` — clean except untracked `backend/rate limiter.code-workspace`; 2 commits on `main`.
+- `git status` & `git log -n 10 --oneline` — clean except untracked `backend/rate limiter.code-workspace`.
 - `node -c` syntax check across all 7 files in `backend/src/` — passed (exit code `0`).
 - `npm test` in `backend/` — exited `1` (`"Error: no test specified"`), confirming no test suite is configured yet.
-
-### Artifacts Created
-- `AI_PROGRESS.md`
-- `PROJECT_ROADMAP.md`
-- `ENGINEERING_LOG.md`
+- `git branch --show-current; git diff --stat; npm --version` — branch `main`, npm `11.6.2`.
